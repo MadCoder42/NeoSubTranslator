@@ -822,6 +822,53 @@ function toggleLanguage(){
 function $(sel, root){ return (root||document).querySelector(sel); }
 function $all(sel, root){ return Array.from((root||document).querySelectorAll(sel)); }
 function sleep(ms){ return new Promise(r=>setTimeout(r,ms)); }
+
+/* ------------------------------------------------------------
+   Background-safe pacing timer.
+   ------------------------------------------------------------
+   Browsers heavily throttle setTimeout/setInterval chains on a
+   page's main thread once the tab is hidden, occluded by another
+   window, or the OS focus moves elsewhere (Chrome, for example,
+   clamps such chains to a single wake-up per minute after the
+   page has been hidden for a few minutes). The translation loop
+   below chains many small waits back-to-back (cooldowns, retry
+   backoff, pause polling), so under that throttling it can look
+   like the app has simply stopped sending requests, even though
+   nothing actually crashed — it's just waiting on a timer that
+   the browser refuses to fire promptly.
+   A dedicated Worker has no notion of page visibility, so its
+   timers are NOT subject to that throttling. Routing every wait
+   that the translation pipeline depends on through a worker
+   keeps requests flowing at the normal pace no matter what the
+   window/tab is doing. Falls back to a plain sleep() if Workers
+   are unavailable for any reason.
+------------------------------------------------------------- */
+const bgSleep = (function(){
+  let worker = null;
+  try{
+    const src = "onmessage=function(e){var id=e.data.id,ms=e.data.ms;setTimeout(function(){postMessage(id);},ms);};";
+    const blob = new Blob([src], {type:'application/javascript'});
+    worker = new Worker(URL.createObjectURL(blob));
+  }catch(e){ worker = null; }
+  const pending = new Map();
+  let counter = 0;
+  if(worker){
+    worker.onmessage = (e)=>{
+      const resolve = pending.get(e.data);
+      if(resolve){ pending.delete(e.data); resolve(); }
+    };
+    worker.onerror = ()=>{ worker = null; }; // fall back silently from here on
+  }
+  return function bgSleep(ms){
+    if(!worker) return sleep(ms);
+    return new Promise(resolve=>{
+      const id = ++counter;
+      pending.set(id, resolve);
+      worker.postMessage({id, ms});
+    });
+  };
+})();
+
 function esc(s){ return (s==null?'':String(s)).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 
 function toast(msg, type){
@@ -1748,7 +1795,7 @@ async function translateBlock(file, block, opts){
         else stillMissing.push(e);
       });
       pending = stillMissing;
-      if(pending.length && attempt<maxAttempts) await sleep(400);
+      if(pending.length && attempt<maxAttempts) await bgSleep(400);
     }
     if(pending.length){
       block.status = 'error';
@@ -1772,9 +1819,9 @@ async function cooldownWait(sec){
   let remaining = Math.max(0, sec*1000);
   while(remaining>0){
     if(TR.cancel) return;
-    if(TR.paused){ await sleep(200); continue; }
+    if(TR.paused){ await bgSleep(200); continue; }
     const step = Math.min(200, remaining);
-    await sleep(step);
+    await bgSleep(step);
     remaining -= step;
   }
 }
@@ -1782,7 +1829,7 @@ async function cooldownWait(sec){
 async function translateBlocksOfFile(file){
   for(const block of file.blocks){
     if(TR.cancel) return;
-    while(TR.paused && !TR.cancel) await sleep(200);
+    while(TR.paused && !TR.cancel) await bgSleep(200);
     if(TR.cancel) return;
     if(block.status==='done') continue;
 
@@ -1791,7 +1838,7 @@ async function translateBlocksOfFile(file){
     const maxBlockAttempts = Math.max(1, parseInt(state.settings.blockRetryAttempts, 10) || 1);
     for(let attempt=1; attempt<=maxBlockAttempts; attempt++){
       if(TR.cancel) return;
-      while(TR.paused && !TR.cancel) await sleep(200);
+      while(TR.paused && !TR.cancel) await bgSleep(200);
       if(TR.cancel) return;
 
       await translateBlock(file, block, {silent: attempt<maxBlockAttempts});
