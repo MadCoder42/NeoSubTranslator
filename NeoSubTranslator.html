@@ -279,6 +279,8 @@ tr.entry-row td:last-child{border-right:1px solid var(--border-soft); border-rad
   width:18px; height:18px; border-radius:50%; background:var(--accent);
   border:2px solid var(--bg-elev); box-shadow:var(--shadow); cursor:pointer;
 }
+.tone-prompt{margin-top:8px; padding:9px 11px; font-size:12px; line-height:1.5; color:var(--text-dim); background:var(--panel-2); border:1px solid var(--border); border-inline-start:3px solid var(--accent2, currentColor); border-radius:8px; text-align:start; unicode-bidi:plaintext;}
+.tone-custom{margin-top:8px; min-height:56px !important; text-align:start; unicode-bidi:plaintext;}
 .temp-desc-main{font-size:13px; font-weight:700; color:var(--text); margin-top:8px;}
 .temp-desc-main .temp-default-tag{font-weight:600; color:var(--accent2); font-size:11.5px; margin-left:4px;}
 html[dir="rtl"] .temp-desc-main .temp-default-tag{margin-left:0; margin-right:4px;}
@@ -532,15 +534,9 @@ html[dir="rtl"] .temp-desc-main .temp-default-tag{margin-left:0; margin-right:4p
       </div>
       <div class="field">
         <label for="toneSelect" data-i18n="field_tone">Tone</label>
-        <select id="toneSelect">
-          <option value="Neutral" data-i18n="tone_neutral">Neutral</option>
-          <option value="Formal" data-i18n="tone_formal">Formal</option>
-          <option value="Casual" data-i18n="tone_casual">Casual</option>
-          <option value="Playful" data-i18n="tone_playful">Playful</option>
-          <option value="Dramatic" data-i18n="tone_dramatic">Dramatic</option>
-          <option value="Literal" data-i18n="tone_literal">Literal / word-for-word</option>
-          <option value="Poetic" data-i18n="tone_poetic">Poetic</option>
-        </select>
+        <select id="toneSelect"></select>
+        <div class="tone-prompt" id="tonePromptPreview" aria-live="polite"></div>
+        <textarea id="toneCustomInput" class="tone-custom" style="display:none;" data-i18n-placeholder="tone_custom_placeholder" placeholder="Describe the tone you want, e.g. Warm and gentle, like a bedtime story."></textarea>
       </div>
       <div class="field">
         <label for="cooldownInput" data-i18n="field_cooldown">Cooldown between blocks (seconds)</label>
@@ -608,7 +604,8 @@ const state = {
   activeProfileId: null,
   settings: {
     targetLanguage: 'Spanish',
-    tone: 'Neutral',
+    tone: 'natural',
+    toneCustom: '',
     cooldownSec: 1,
     blockRetryAttempts: 3,
     temperature: 0.4,
@@ -618,6 +615,30 @@ const state = {
   }
 };
 const CONTEXT_LINES_COUNT = 5;
+
+// Tone presets. `prompt` is shown under the dropdown and sent to the model.
+// 'custom' has no preset prompt: the user types their own.
+const TONES = [
+  { id: 'casual',    label: 'Casual',    prompt: 'Casual and conversational, like everyday speech.' },
+  { id: 'natural',   label: 'Natural',   prompt: 'Natural and fluent, the way a native speaker would say it.' },
+  { id: 'technical', label: 'Technical', prompt: 'Precise and technical; use standard terminology of the field.' },
+  { id: 'faithful',  label: 'Faithful',  prompt: 'Faithful and close to the source wording, without sounding stiff.' },
+  { id: 'formal',    label: 'Formal',    prompt: 'Formal and polished; avoid slang and contractions.' },
+  { id: 'slang',     label: 'Street',    prompt: 'Informal, with natural slang and idioms wherever the source is informal.' },
+  { id: 'humor',     label: 'Playful',   prompt: 'Playful and witty; keep jokes and wordplay working in the target language.' },
+  { id: 'literary',  label: 'Cinematic', prompt: 'Expressive and cinematic, with emotional register preserved.' },
+  { id: 'custom',    label: 'Custom',    prompt: '' }
+];
+// Old saved values (before the preset rework) -> new ids
+const LEGACY_TONE_MAP = { Neutral:'natural', Formal:'formal', Casual:'casual', Playful:'humor', Dramatic:'literary', Literal:'faithful', Poetic:'literary' };
+function getTone(id){ return TONES.find(x=>x.id===id) || TONES.find(x=>x.id==='natural'); }
+// The tone instruction text that is actually sent to the model ('' = none)
+function getTonePromptText(settings){
+  const tone = getTone(settings.tone);
+  let txt = tone.id==='custom' ? (settings.toneCustom||'').trim() : tone.prompt;
+  if(txt && !/[.!?…。！？]$/.test(txt)) txt += '.';
+  return txt;
+}
 const apiKeyPlain = {}; // profileId -> decrypted key, in-memory only
 
 const TR = { running:false, paused:false, cancel:false };
@@ -655,8 +676,9 @@ en:{
   security_note:'Your API key is encrypted (AES-256-GCM) with a non-extractable key stored in your browser before it\u2019s saved to disk. It never leaves your device except to call your chosen endpoint directly.',
   save_endpoint:'Save endpoint', cancel_edit:'Cancel edit',
   field_target_language:'Target language', target_language_placeholder:'e.g. Spanish, French, Japanese…',
-  field_tone:'Tone', tone_neutral:'Neutral', tone_formal:'Formal', tone_casual:'Casual', tone_playful:'Playful',
-  tone_dramatic:'Dramatic', tone_literal:'Literal / word-for-word', tone_poetic:'Poetic',
+  field_tone:'Tone', tone_casual:'Casual', tone_natural:'Natural', tone_technical:'Technical', tone_faithful:'Faithful',
+  tone_formal:'Formal', tone_slang:'Street', tone_humor:'Playful', tone_literary:'Cinematic', tone_custom:'Custom',
+  tone_custom_placeholder:'Describe the tone you want, e.g. Warm and gentle, like a bedtime story.',
   field_cooldown:'Cooldown between blocks (seconds)',
   field_block_retry:'Retry attempts for a failed block',
   field_block_retry_desc:'If a block fails to translate, it is retried this many times before the process moves on to the next block.',
@@ -736,8 +758,17 @@ fa:{
   security_note:'کلید API شما با الگوریتم AES-256-GCM و کلیدی غیرقابل‌استخراج که در مرورگرتان ذخیره می‌شود رمزگذاری می‌شود. این کلید هرگز از دستگاه شما خارج نمی‌شود، مگر برای تماس مستقیم با اتصالی که انتخاب کرده‌اید.',
   save_endpoint:'ذخیره اتصال', cancel_edit:'لغو ویرایش',
   field_target_language:'زبان مقصد', target_language_placeholder:'مثلاً اسپانیایی، فرانسوی، ژاپنی…',
-  field_tone:'لحن', tone_neutral:'خنثی', tone_formal:'رسمی', tone_casual:'محاوره‌ای', tone_playful:'شوخ‌طبعانه',
-  tone_dramatic:'دراماتیک', tone_literal:'تحت‌اللفظی / کلمه‌به‌کلمه', tone_poetic:'شاعرانه',
+  field_tone:'لحن', tone_casual:'محاوره‌ای', tone_natural:'طبیعی', tone_technical:'فنی', tone_faithful:'وفادار به متن',
+  tone_formal:'رسمی', tone_slang:'خیابانی', tone_humor:'شوخ‌طبعانه', tone_literary:'سینمایی', tone_custom:'سفارشی',
+  tone_custom_placeholder:'لحن دلخواه خود را بنویسید، مثلاً گرم و ملایم، مثل یک قصه‌ی قبل از خواب.',
+  tone_prompt_casual:'غیررسمی و گفتگومحور، مثل زبان روزمره.',
+  tone_prompt_natural:'طبیعی و روان، همان‌طور که یک گوینده بومی حرف می‌زند.',
+  tone_prompt_technical:'دقیق و فنی؛ از اصطلاحات استاندارد آن حوزه استفاده شود.',
+  tone_prompt_faithful:'وفادار و نزدیک به عبارت‌بندی متن اصلی، بدون اینکه خشک به نظر برسد.',
+  tone_prompt_formal:'رسمی و آراسته؛ از زبان عامیانه و شکل‌های کوتاه‌شده پرهیز شود.',
+  tone_prompt_slang:'غیررسمی، همراه با عامیانه‌ها و اصطلاحات طبیعی، هرجا که متن اصلی غیررسمی است.',
+  tone_prompt_humor:'شوخ‌طبع و بامزه؛ جوک‌ها و بازی با کلمات در زبان مقصد هم کار کنند.',
+  tone_prompt_literary:'پرشور و سینمایی، با حفظ لحن و حال‌وهوای احساسی.',
   field_cooldown:'فاصله زمانی بین بلوک‌ها (ثانیه)',
   field_block_retry:'تعداد تلاش مجدد برای بلوک ناموفق',
   field_block_retry_desc:'اگر ترجمه یک بلوک با خطا مواجه شود، پیش از رفتن به بلوک بعدی، به همین تعداد دوباره تلاش می‌شود.',
@@ -812,6 +843,7 @@ function toggleLanguage(){
   state.uiLang = state.uiLang==='fa' ? 'en' : 'fa';
   applyLanguage();
   updateProfileFormForType();
+  updateToneUI();
   renderFilesPanel(); renderTranslatePanel(); renderDownloadPanel(); renderProfileList();
   saveSettings();
 }
@@ -1056,6 +1088,10 @@ function loadSettings(){
   if(Array.isArray(raw.profiles)) state.profiles = raw.profiles;
   if(raw.activeProfileId) state.activeProfileId = raw.activeProfileId;
   if(raw.settings) Object.assign(state.settings, raw.settings);
+  // migrate tone values saved by older versions, and guard against unknown ids
+  if(LEGACY_TONE_MAP[state.settings.tone]) state.settings.tone = LEGACY_TONE_MAP[state.settings.tone];
+  if(!TONES.some(x=>x.id===state.settings.tone)) state.settings.tone = 'natural';
+  if(typeof state.settings.toneCustom !== 'string') state.settings.toneCustom = '';
 }
 
 /* ============================================================
@@ -1553,7 +1589,8 @@ function buildInstructions(file, hasContext){
   const parts = [];
   parts.push(`You are a professional subtitle translator.`);
   parts.push(`Translate each line into ${s.targetLanguage || 'the target language'}.`);
-  parts.push(`Tone: ${s.tone}.`);
+  const toneText = getTonePromptText(s);
+  if(toneText) parts.push(`Tone: ${toneText}`);
   parts.push(s.explicit
     ? `Translate mature, profane, or explicit content faithfully and without censorship or softening — preserve the original register exactly.`
     : `Keep the translation faithful; do not add content beyond what the source expresses.`);
@@ -2097,9 +2134,33 @@ function updateTemperatureDescription(){
   const isDefault = Math.abs(v - 0.4) < 1e-9;
   $('#temperatureDefaultTag').style.display = isDefault ? '' : 'none';
 }
+function buildToneOptions(){
+  const sel = $('#toneSelect');
+  if(sel.options.length) return;
+  TONES.forEach(tone=>{
+    const o = document.createElement('option');
+    o.value = tone.id;
+    o.dataset.i18n = 'tone_' + tone.id;
+    o.textContent = t('tone_' + tone.id);
+    sel.appendChild(o);
+  });
+}
+// Shows the active preset's prompt text, or the free-text box for Custom
+function updateToneUI(){
+  const tone = getTone(state.settings.tone);
+  const isCustom = tone.id==='custom';
+  const preview = $('#tonePromptPreview');
+  // Display only: the prompt sent to the model always comes from TONES (English)
+  preview.textContent = (state.uiLang==='fa' && !isCustom) ? t('tone_prompt_' + tone.id) : tone.prompt;
+  preview.style.display = isCustom ? 'none' : '';
+  $('#toneCustomInput').style.display = isCustom ? '' : 'none';
+}
 function renderPrefsForm(){
   $('#targetLanguage').value = state.settings.targetLanguage;
+  buildToneOptions();
   $('#toneSelect').value = state.settings.tone;
+  $('#toneCustomInput').value = state.settings.toneCustom;
+  updateToneUI();
   $('#cooldownInput').value = state.settings.cooldownSec;
   $('#blockRetryInput').value = state.settings.blockRetryAttempts;
   $('#temperatureInput').value = state.settings.temperature;
@@ -2110,7 +2171,13 @@ function renderPrefsForm(){
 }
 function wirePrefsAutosave(){
   $('#targetLanguage').addEventListener('input', ()=>{ state.settings.targetLanguage = $('#targetLanguage').value; saveSettings(); });
-  $('#toneSelect').addEventListener('change', ()=>{ state.settings.tone = $('#toneSelect').value; saveSettings(); });
+  $('#toneSelect').addEventListener('change', ()=>{
+    state.settings.tone = $('#toneSelect').value;
+    updateToneUI();
+    if(state.settings.tone==='custom') $('#toneCustomInput').focus();
+    saveSettings();
+  });
+  $('#toneCustomInput').addEventListener('input', ()=>{ state.settings.toneCustom = $('#toneCustomInput').value; saveSettings(); });
   $('#cooldownInput').addEventListener('input', ()=>{ state.settings.cooldownSec = parseFloat($('#cooldownInput').value)||0; saveSettings(); });
   $('#blockRetryInput').addEventListener('input', ()=>{ state.settings.blockRetryAttempts = Math.max(1, parseInt($('#blockRetryInput').value)||1); saveSettings(); });
   $('#temperatureInput').addEventListener('input', ()=>{
@@ -2212,6 +2279,7 @@ function wireEvents(){
    ============================================================ */
 async function init(){
   loadSettings();
+  buildToneOptions();
   applyTheme();
   applyLanguage();
   resetProfileForm();
