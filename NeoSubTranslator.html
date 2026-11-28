@@ -614,7 +614,7 @@ const state = {
     overlappingContext: true
   }
 };
-const CONTEXT_LINES_COUNT = 5;
+const CONTEXT_LINES_COUNT = 3;
 
 // Tone presets. `prompt` is shown under the dropdown and sent to the model.
 // 'custom' has no preset prompt: the user types their own.
@@ -691,7 +691,7 @@ en:{
   temp_default_tag:'(Default)',
   field_extra_instructions:'Additional instructions', extra_instructions_placeholder:'Any custom guidance for the translator, e.g. preferred glossary, honorifics, character names…',
   explicit_title:'Explicit translation', explicit_desc:'Translate mature or profane content faithfully, uncensored.',
-  overlap_context_title:'Overlapping context', overlap_context_desc:'Send the last 5 lines of the previous block as reference context, so sentences that cross a block boundary keep a natural, consistent tone.',
+  overlap_context_title:'Overlapping context', overlap_context_desc:'Send the last 3 lines of the previous block as reference context, so sentences that cross a block boundary keep a natural, consistent tone.',
   cache_title:'Translation cache', cache_desc:'Re-importing a file you\u2019ve translated before resumes automatically. Clearing wipes all cached progress for every file.',
   clear_cache:'Clear cache',
   files_empty:'No files added yet.', file_meta:'{lines} lines · {blocks} blocks', remove_file_aria:'Remove {name}',
@@ -781,7 +781,7 @@ fa:{
   temp_default_tag:'(پیش‌فرض)',
   field_extra_instructions:'دستورالعمل‌های تکمیلی', extra_instructions_placeholder:'هر راهنمایی سفارشی برای مترجم، مثلاً واژه‌نامه ترجیحی، القاب، نام شخصیت‌ها…',
   explicit_title:'ترجمه بدون سانسور', explicit_desc:'محتوای بزرگسال یا نامناسب را دقیق و بدون سانسور ترجمه کن.',
-  overlap_context_title:'زمینه‌ی هم‌پوشان', overlap_context_desc:'آخرین ۵ خط بلوک قبلی به‌عنوان متن مرجع ارسال می‌شود تا جمله‌هایی که از مرز بین دو بلوک عبور می‌کنند، لحن طبیعی و یکدست خود را حفظ کنند.',
+  overlap_context_title:'زمینه‌ی هم‌پوشان', overlap_context_desc:'آخرین ۳ خط بلوک قبلی به‌عنوان متن مرجع ارسال می‌شود تا جمله‌هایی که از مرز بین دو بلوک عبور می‌کنند، لحن طبیعی و یکدست خود را حفظ کنند.',
   cache_title:'کش ترجمه', cache_desc:'با وارد کردن دوباره فایلی که قبلاً ترجمه کرده‌اید، ترجمه به‌طور خودکار از همان‌جا ادامه می‌یابد. پاک کردن کش، پیشرفت ذخیره‌شده همه فایل‌ها را حذف می‌کند.',
   clear_cache:'پاک کردن کش',
   files_empty:'هنوز فایلی اضافه نشده است.', file_meta:'{lines} خط · {blocks} بلوک', remove_file_aria:'حذف {name}',
@@ -1599,7 +1599,7 @@ function buildInstructions(file, hasContext){
     parts.push(`The source may contain ASS/SSA override tags in curly braces like {\\i1} or {\\pos(x,y)} — keep these tags unchanged and only translate the natural-language text around them.`);
   }
   if(hasContext){
-    parts.push(`You will also be given a section called CONTEXT_ONLY, formatted as plain text (not JSON): the final lines of the PREVIOUS block, each shown with its original text and the translation that was already produced for it. This is background only — a sentence, thought, or tone may carry over the boundary from those lines into the first line of the NEW block. Read CONTEXT_ONLY to understand what was just said and how it was phrased, and use that understanding only to choose natural, consistent phrasing for the NEW block — this matters most for its first line. Never translate the CONTEXT_ONLY lines, never output anything for them, and never include them anywhere in your JSON response — your JSON response must contain a translation for every line of the NEW block only, under the "translations" key, and nothing else.`);
+    parts.push(`CONTEXT. These are the lines right before this block, each with its translation. They are given ONLY so names, terms, tone and sentence flow stay consistent. Do NOT translate them again and do NOT include them in your output.`);
   }
   if(s.extraInstructions && s.extraInstructions.trim()){
     parts.push(`Additional instructions from the user: ${s.extraInstructions.trim()}`);
